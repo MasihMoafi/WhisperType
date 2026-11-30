@@ -30,8 +30,7 @@ def auth(token="test-secret"):
 
 class CodexTranscriptionTests(unittest.TestCase):
     def setUp(self):
-        with patch.dict(os.environ, WHISPERTYPE_LANGUAGE="en"):
-            self.codex = load_codex()
+        self.codex = load_codex()
 
     def test_reads_saved_sign_in_and_honors_codex_home(self):
         with patch.dict(os.environ, CODEX_HOME="/tmp/whispertype-auth-test"), \
@@ -96,17 +95,6 @@ class CodexTranscriptionTests(unittest.TestCase):
         self.assertEqual(request["files"]["file"], ("clip.flac", b"audio", "audio/flac"))
         self.assertFalse(request["allow_redirects"])
         self.assertEqual(request["timeout"], (10, 60))
-
-    def test_farsi_requests_persian_and_preserves_persian_text(self):
-        text = "سلام، این یک آزمایش فارسی است. Codex"
-        response = Mock(status_code=200, json=Mock(return_value={"text": f" {text} "}))
-        with patch.dict(os.environ, WHISPERTYPE_LANGUAGE="fa"):
-            codex = load_codex()
-        with patch.object(Path, "read_text", return_value=auth()), \
-                patch.object(codex, "encode_audio", return_value=(b"audio", "flac")), \
-                patch.object(codex.SESSION, "post", return_value=response) as post:
-            self.assertEqual(codex.transcribe("clip.wav"), text)
-        self.assertEqual(post.call_args.kwargs["data"], {"model": "gpt-transcribe", "language": "fa"})
 
     def test_each_request_reads_current_credentials(self):
         response = Mock(status_code=200, json=Mock(return_value={"text": "hello"}))

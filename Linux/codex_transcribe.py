@@ -14,7 +14,7 @@ from cloud_transcribe import encode_audio, main
 
 API = "https://chatgpt.com/backend-api/transcribe"
 MODEL = "gpt-transcribe"
-LANGUAGE = os.environ.get("WHISPERTYPE_LANGUAGE") or "en"
+LANGUAGE = "en"
 SESSION = requests.Session()
 
 

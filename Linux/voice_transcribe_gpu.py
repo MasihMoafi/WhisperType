@@ -308,8 +308,6 @@ def main():
         sys.exit(1)
 
     model = cloud.MODEL if BACKEND in {"openrouter", "codex"} else "whisper medium.en"
-    if BACKEND == "codex" and LANGUAGE == "fa":
-        model += " · Farsi"
     write_engine_state(BACKEND, model)
     print(f"Voice Transcribe ({model}) - Ready")
     print("  F8/F9/Right Ctrl: Start/Stop recording")

@@ -24,12 +24,12 @@ class ModelSelectionTests(unittest.TestCase):
                               capture_output=True, text=True, env=self.env, timeout=5)
 
     def test_picker_has_cloud_and_local_profiles(self):
-        result = self.run_cli("models", input="9\n")
+        result = self.run_cli("models", input="8\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         output = result.stdout + result.stderr
         self.assertIn("Auto · fastest available backend", output)
         self.assertIn("Codex", output)
-        self.assertIn("Codex Farsi", output)
+        self.assertNotIn("Farsi", output)
         self.assertIn("Medium", output)
         self.assertIn("Whisper Large v3 Turbo · OpenRouter", output)
         self.assertNotIn('"backend"', result.stdout)
@@ -62,23 +62,6 @@ class ModelSelectionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["backend"], "local")
 
-    def test_farsi_named_slash_numbered_and_picker_selection(self):
-        self.env["WHISPERTYPE_LANGUAGE"] = "en"
-        for args, answer in [(("farsi",), None), (("codex-fa",), None),
-                             (("model", "farsi"), None), (("/model", "codex-fa"), None),
-                             (("4",), None), (("models",), "4\n")]:
-            with self.subTest(args=args):
-                result = self.run_cli(*args, input=answer)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(json.loads(result.stdout.splitlines()[-1]), {
-                    "backend": "codex", "model": None, "language": "fa"})
-
-    def test_english_codex_overrides_inherited_farsi_setting(self):
-        self.env["WHISPERTYPE_LANGUAGE"] = "fa"
-        result = self.run_cli("model", "codex")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["language"], "en")
-
     def test_background_start_fails_when_engine_exits_before_ready(self):
         engine = Path(self.temp.name) / "failing-engine"
         engine.write_text('#!/bin/sh\necho "sign-in unavailable" >&2\nexit 1\n')
@@ -95,7 +78,7 @@ class ModelSelectionTests(unittest.TestCase):
         engine.write_text('#!/bin/sh\necho "sign-in unavailable" >&2\nexit 1\n')
         engine.chmod(0o700)
         self.env["WHISPERTYPE_ENGINE"] = str(engine)
-        result = self.run_cli("menu", input="2\n9\n")
+        result = self.run_cli("menu", input="2\n8\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("sign-in unavailable", result.stderr)
         self.assertGreaterEqual(result.stderr.count("1) Parakeet · OpenRouter"), 2)
@@ -104,7 +87,7 @@ class ModelSelectionTests(unittest.TestCase):
         alias = Path(self.temp.name) / "vc"
         alias.symlink_to(ROOT / "whispertype")
         self.env["WHISPERTYPE_BACKEND"] = "codex"
-        result = subprocess.run([str(alias)], input="9\n", capture_output=True,
+        result = subprocess.run([str(alias)], input="8\n", capture_output=True,
                                 text=True, env=self.env, timeout=5)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Stop dictation", result.stderr)
@@ -121,8 +104,8 @@ class ModelSelectionTests(unittest.TestCase):
     def test_numbered_profiles_match_menu_order(self):
         for number, backend, model in [("1", "openrouter", "nvidia/parakeet-tdt-0.6b-v3"),
                                        ("3", "openrouter", "openai/whisper-large-v3-turbo"),
-                                       ("5", "local", None),
-                                       ("6", "local", None)]:
+                                       ("4", "local", None),
+                                       ("5", "local", None)]:
             for args, answer in [((number,), None), (("menu",), number + "\n")]:
                 with self.subTest(number=number, args=args):
                     result = self.run_cli(*args, input=answer)

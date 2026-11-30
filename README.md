@@ -66,17 +66,15 @@ vc
 
 Run `whispertype start` or choose **A** in the menu for automatic selection. Auto is workflow-first: Codex, OpenRouter Parakeet, local Whisper Medium, then local Parakeet GPU, skipping anything unavailable. Override that order with `WHISPERTYPE_AUTO_BACKENDS` (comma-separated `local-parakeet`, `codex`, `openrouter-parakeet`, `local-whisper`). This is a startup choice; automatic transcription quality comparison is not possible without a reference transcript.
 
-Run `whispertype models` (or `whispertype /model`) for a numbered selection. Short commands also work: `whispertype model auto`, `whispertype model codex`, `whispertype model farsi`, `whispertype model whisper`, `whispertype model medium`, and `whispertype model parakeet`. Selection starts that dictation profile. `vc` always opens the control menu. `vc 1` starts OpenRouter Parakeet, `vc 2` starts English Codex, `vc 3` starts OpenRouter Whisper Large v3 Turbo, `vc 4` starts Farsi Codex, `vc 5` selects local GPU Whisper Medium, and `vc 6` selects local GPU Parakeet. The menu uses the same order and queries the NVIDIA driver on each opening (two-second limit). GPU labels indicate detection only; each engine still checks its setup at startup. `vc stop` stops dictation and `vc status` reports its state. `vc1` uses automatic selection unless a backend or cloud model is explicitly configured. No Large model is selected automatically. `vc2` retains OpenRouter Parakeet.
+Run `whispertype models` (or `whispertype /model`) for a numbered selection. Short commands also work: `whispertype model auto`, `whispertype model codex`, `whispertype model whisper`, `whispertype model medium`, and `whispertype model parakeet`. Selection starts that dictation profile. `vc` always opens the control menu. `vc 1` starts OpenRouter Parakeet, `vc 2` starts Codex, `vc 3` starts OpenRouter Whisper Large v3 Turbo, `vc 4` selects local GPU Whisper Medium, and `vc 5` selects local GPU Parakeet. The menu uses the same order and queries the NVIDIA driver on each opening (two-second limit). GPU labels indicate detection only; each engine still checks its setup at startup. `vc stop` stops dictation and `vc status` reports its state. `vc1` uses automatic selection unless a backend or cloud model is explicitly configured. No Large model is selected automatically. `vc2` retains OpenRouter Parakeet.
 
 The Medium profile uses the installed local English model, `ggml-medium.en.bin`. It needs an enabled NVIDIA GPU. The menu checks GPU detection at runtime rather than assuming this machine’s GPU state. OpenRouter's [live transcription catalog](https://openrouter.ai/api/v1/models?output_modalities=transcription) does not list Whisper Medium. OpenRouter profiles use `OPENROUTER_API_KEY_COMPANY`, falling back only to rag's approved `embed_api_key` from `~/.config/rag/config.json`; a personal `OPENROUTER_API_KEY` is not used. An explicit model ID can still be supplied through `WHISPERTYPE_CLOUD_MODEL`.
 
 Run `whispertype codex` to test dictation through your saved Codex/ChatGPT sign-in. This uses the same ChatGPT transcription endpoint as Cloudroom and requests `gpt-transcribe` with English selected. It needs no separate API key and never falls back to paid API access. The endpoint does not report its actual model, so this mode is not presented as verified Whisper. It is a private ChatGPT endpoint and may change. If sign-in is missing or expired, run `codex login`. `CODEX_HOME` selects a non-default Codex sign-in directory.
 
-For Farsi dictation, run `vc farsi` (or `vc 4`, `whispertype codex-fa`, or `whispertype model farsi`). This requests language `fa` using the same saved sign-in. Press Right Ctrl, F8, or F9 to start and stop recording; the Persian transcript is pasted at the cursor. If dictation is already running, run `vc stop` before switching profiles. `vc status` labels this profile `Farsi`. A [native Persian pronunciation sample](https://commons.wikimedia.org/wiki/File:Sal%C4%81m.ogg) returned `سلام.` on 20 October 2026; the synthetic Persian test was misrecognized, so this does not establish accuracy on longer speech.
 
 For a file test without microphone capture, run `WHISPERTYPE_BACKEND=codex whispertype transcribe AUDIO.wav`. For OpenRouter, explicitly supply `WHISPERTYPE_CLOUD_MODEL`. The Codex CLI path transcribed the public 11-second JFK fixture in 1.97 s (15 Oct 2026, one request). This is a connection check, not an accuracy benchmark on your speech.
 
-For a Farsi file, use `WHISPERTYPE_BACKEND=codex WHISPERTYPE_LANGUAGE=fa whispertype transcribe AUDIO.wav`.
 
 `whispertype status` and `whispertype stop` control one shared engine; a second engine is refused, so speech is never pasted twice. To start detached, supply a profile, such as `whispertype model codex --background`. The Elpis desktop app's WhisperType section uses the same CLI.
 
@@ -179,7 +177,7 @@ Without `GEMINI_API_KEY`, the Linux implementation falls back to the local Whisp
 - Linux microphone recording and hotkey control, on X11 and GNOME Wayland.
 - Persistent private recording retention, including crash-readable partial WAV files.
 - OpenRouter transcription with an explicit model, including the Parakeet TDT 0.6B v3 profile.
-- English and Farsi transcription with saved Codex/ChatGPT sign-in, using Cloudroom's endpoint.
+- English transcription with saved Codex/ChatGPT sign-in, using Cloudroom's endpoint.
 - CUDA-backed local `whisper.cpp` transcription using `ggml-medium.en.bin`, and local Parakeet.
 - The `whispertype` command: a menu, `status`, `stop`, `start --background`, and one shared engine at a time.
 - Clipboard insertion into the active application.
@@ -196,7 +194,7 @@ Without `GEMINI_API_KEY`, the Linux implementation falls back to the local Whisp
 
 - A prebuilt binary/package. The source installer is reproducible, but still compiles `whisper.cpp` locally and downloads the model.
 - Broader platform acceptance testing.
-- Broader language support beyond the English and Farsi Codex profiles.
+- Broader language support beyond English.
 - Additional refinement-provider options only when there is a maintained implementation path.
 
 ### Not claimed as supported today

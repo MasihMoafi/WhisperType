@@ -9,18 +9,17 @@ export WHISPERTYPE_STATE_DIR="$STATE_DIR"
 usage() {
     cat <<'EOF'
 Usage: whispertype [command]
-Shortcuts: vc opens controls; vc 1 starts OpenRouter; vc 2 starts Codex; vc 3 starts OpenRouter Whisper Turbo; vc 4 starts Codex Farsi; vc 5/6 select local GPU Whisper/Parakeet.
+Shortcuts: vc opens controls; vc 1 starts OpenRouter; vc 2 starts Codex; vc 3 starts OpenRouter Whisper Turbo; vc 4/5 select local GPU Whisper/Parakeet.
 
 Commands:
   menu               Choose what to run (default in a terminal)
   models             Open the numbered model picker
-  model NAME         Start auto/codex/farsi, whisper/parakeet (OpenRouter), or medium (local)
+  model NAME         Start auto/codex, whisper/parakeet (OpenRouter), or medium (local)
   /model [NAME]      Same picker or short selection, with slash syntax
   start              Pick the fastest available backend, or use an explicit selection
   auto               Pick the fastest available backend now
   cloud              Dictate with OpenRouter (company key or rag's approved key)
-  codex              Dictate with saved Codex/ChatGPT sign-in (English)
-  farsi              Dictate in Farsi with saved Codex/ChatGPT sign-in
+  codex              Dictate with saved Codex/ChatGPT sign-in
   local              Dictate with local GPU Whisper
   parakeet           Dictate with the local Parakeet GPU engine
   status [--json]    Show whether dictation is running, and with which model
@@ -32,7 +31,7 @@ Commands:
   install-launcher   Install the vc command and Applications-menu launcher
   help               Show this help
 
-Add --background to start, auto, cloud, codex, farsi, local or parakeet to run detached;
+Add --background to start, auto, cloud, codex, local or parakeet to run detached;
 output goes to the log shown by status.
 
 Environment:
@@ -41,7 +40,6 @@ Environment:
   WHISPERTYPE_GPU_FALLBACK   Override GPU memory fallback prompt: whisper, cloud, cpu or none
   WHISPERTYPE_CLOUD_MODEL  Explicit OpenRouter model (no automatic Large selection)
                           vc2 selects nvidia/parakeet-tdt-0.6b-v3
-  WHISPERTYPE_LANGUAGE     Codex file-transcription language (default: en; Farsi: fa)
   WHISPERTYPE_RECORDINGS_DIR  Recording directory (default: ~/.local/state/whispertype/recordings)
   CODEX_HOME              Codex sign-in directory (default: ~/.codex)
 EOF
@@ -223,7 +221,6 @@ menu() {
         "Parakeet · OpenRouter"
         "Codex · default · saved ChatGPT sign-in"
         "Whisper Large v3 Turbo · OpenRouter"
-        "Codex Farsi · فارسی · saved ChatGPT sign-in"
         "Whisper Medium.en · local GPU · $gpu_status"
         "Parakeet · local GPU · $gpu_status"
         "Status"
@@ -244,12 +241,11 @@ menu() {
             1) select_model parakeet || printf 'Engine exited; menu reopened.\n' >&2 ;;
             2) select_model codex || printf 'Engine exited; menu reopened.\n' >&2 ;;
             3) select_model whisper || printf 'Engine exited; menu reopened.\n' >&2 ;;
-            4) select_model farsi || printf 'Engine exited; menu reopened.\n' >&2 ;;
-            5) select_model medium || printf 'Engine exited; menu reopened.\n' >&2 ;;
-            6) "$SCRIPT_PATH" parakeet || printf 'Engine exited; menu reopened.\n' >&2 ;;
-            7) status ;;
-            8) stop ;;
-            9) return ;;
+            4) select_model medium || printf 'Engine exited; menu reopened.\n' >&2 ;;
+            5) "$SCRIPT_PATH" parakeet || printf 'Engine exited; menu reopened.\n' >&2 ;;
+            6) status ;;
+            7) stop ;;
+            8) return ;;
             *) echo "Choose A or a number from the list." >&2 ;;
         esac
         printf '\n' >&2
@@ -262,11 +258,10 @@ select_model() {
     case "$model" in
         auto) select_auto "$@" ;;
         codex) "$SCRIPT_PATH" codex "$@" ;;
-        farsi|codex-fa) "$SCRIPT_PATH" farsi "$@" ;;
         whisper|turbo) WHISPERTYPE_CLOUD_MODEL=openai/whisper-large-v3-turbo "$SCRIPT_PATH" cloud "$@" ;;
         medium|medium.en) "$SCRIPT_PATH" local "$@" ;;
         parakeet) WHISPERTYPE_CLOUD_MODEL=nvidia/parakeet-tdt-0.6b-v3 "$SCRIPT_PATH" cloud "$@" ;;
-        *) echo 'Choose a model: auto, codex, farsi, whisper, medium, parakeet. Run whispertype models for the picker.' >&2; return 2 ;;
+        *) echo 'Choose a model: auto, codex, whisper, medium, parakeet. Run whispertype models for the picker.' >&2; return 2 ;;
     esac
 }
 
@@ -282,9 +277,8 @@ ENGINE_COMMAND="$COMMAND"
 case "$COMMAND" in
     1) select_model parakeet "$@" ;;
     3) select_model whisper "$@" ;;
-    4) select_model farsi "$@" ;;
-    5) select_model medium "$@" ;;
-    6) exec "$SCRIPT_PATH" parakeet "$@" ;;
+    4) select_model medium "$@" ;;
+    5) exec "$SCRIPT_PATH" parakeet "$@" ;;
     auto)
         select_auto "$@"
         ;;
@@ -301,12 +295,6 @@ case "$COMMAND" in
         ;;
     2|codex)
         export WHISPERTYPE_BACKEND=codex
-        export WHISPERTYPE_LANGUAGE=en
-        run_engine "$@"
-        ;;
-    farsi|codex-fa)
-        export WHISPERTYPE_BACKEND=codex
-        export WHISPERTYPE_LANGUAGE=fa
         run_engine "$@"
         ;;
     local)
