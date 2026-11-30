@@ -19,7 +19,7 @@
 
 > *Speak instead of typing.*
 
-WhisperType records speech, transcribes it, and pastes the result at the active cursor. By default it transcribes through OpenRouter; `whisper.cpp` and Parakeet run locally on an NVIDIA GPU when the audio must stay on the machine. The CLI alias remains **`vc`**.
+WhisperType records speech, transcribes it, and pastes the result at the active cursor. Choose a transcription profile from its CLI picker. Codex sign-in and OpenRouter provide cloud transcription; `whisper.cpp` and Parakeet provide local NVIDIA GPU transcription. The CLI alias remains **`vc`**.
 
 It runs on Linux. Optional Gemini refinement can remove dictation noise. It can restructure the transcription before WhisperType pastes it.
 
@@ -64,15 +64,33 @@ whispertype
 vc
 ```
 
-The default backend is OpenRouter: the recorded audio is sent there for transcription. It needs `OPENROUTER_API_KEY_COMPANY`. `vc` and `vc1` use `openai/gpt-4o-mini-transcribe`; `vc2` uses `nvidia/parakeet-tdt-0.6b-v3`. On an 11-second clip the median time to text was 0.85 s and 1.25 s respectively (14 Oct 2026, one connection). Set `WHISPERTYPE_CLOUD_MODEL` to choose another model. Run `whispertype local` or `whispertype parakeet` for the local GPU engines, or set `WHISPERTYPE_BACKEND=local`.
+Run `whispertype start` or choose **A** in the menu for automatic selection. Auto is workflow-first: Codex, OpenRouter Parakeet, local Whisper Medium, then local Parakeet GPU, skipping anything unavailable. Override that order with `WHISPERTYPE_AUTO_BACKENDS` (comma-separated `local-parakeet`, `codex`, `openrouter-parakeet`, `local-whisper`). This is a startup choice; automatic transcription quality comparison is not possible without a reference transcript.
 
-Run `whispertype` alone for a menu. `whispertype status`, `whispertype stop` and `whispertype start --background` control one shared engine; a second engine is refused, so speech is never pasted twice. The Elpis desktop app's WhisperType section uses these same commands.
+Run `whispertype models` (or `whispertype /model`) for a numbered selection. Short commands also work: `whispertype model auto`, `whispertype model codex`, `whispertype model farsi`, `whispertype model whisper`, `whispertype model medium`, and `whispertype model parakeet`. Selection starts that dictation profile. `vc` always opens the control menu. `vc 1` starts OpenRouter Parakeet, `vc 2` starts English Codex, `vc 3` starts OpenRouter Whisper Large v3 Turbo, `vc 4` starts Farsi Codex, `vc 5` selects local GPU Whisper Medium, and `vc 6` selects local GPU Parakeet. The menu uses the same order and queries the NVIDIA driver on each opening (two-second limit). GPU labels indicate detection only; each engine still checks its setup at startup. `vc stop` stops dictation and `vc status` reports its state. `vc1` uses automatic selection unless a backend or cloud model is explicitly configured. No Large model is selected automatically. `vc2` retains OpenRouter Parakeet.
+
+The Medium profile uses the installed local English model, `ggml-medium.en.bin`. It needs an enabled NVIDIA GPU. The menu checks GPU detection at runtime rather than assuming this machine’s GPU state. OpenRouter's [live transcription catalog](https://openrouter.ai/api/v1/models?output_modalities=transcription) does not list Whisper Medium. OpenRouter profiles use `OPENROUTER_API_KEY_COMPANY`, falling back only to rag's approved `embed_api_key` from `~/.config/rag/config.json`; a personal `OPENROUTER_API_KEY` is not used. An explicit model ID can still be supplied through `WHISPERTYPE_CLOUD_MODEL`.
+
+Run `whispertype codex` to test dictation through your saved Codex/ChatGPT sign-in. This uses the same ChatGPT transcription endpoint as Cloudroom and requests `gpt-transcribe` with English selected. It needs no separate API key and never falls back to paid API access. The endpoint does not report its actual model, so this mode is not presented as verified Whisper. It is a private ChatGPT endpoint and may change. If sign-in is missing or expired, run `codex login`. `CODEX_HOME` selects a non-default Codex sign-in directory.
+
+For Farsi dictation, run `vc farsi` (or `vc 4`, `whispertype codex-fa`, or `whispertype model farsi`). This requests language `fa` using the same saved sign-in. Press Right Ctrl, F8, or F9 to start and stop recording; the Persian transcript is pasted at the cursor. If dictation is already running, run `vc stop` before switching profiles. `vc status` labels this profile `Farsi`. A [native Persian pronunciation sample](https://commons.wikimedia.org/wiki/File:Sal%C4%81m.ogg) returned `سلام.` on 20 October 2026; the synthetic Persian test was misrecognized, so this does not establish accuracy on longer speech.
+
+For a file test without microphone capture, run `WHISPERTYPE_BACKEND=codex whispertype transcribe AUDIO.wav`. For OpenRouter, explicitly supply `WHISPERTYPE_CLOUD_MODEL`. The Codex CLI path transcribed the public 11-second JFK fixture in 1.97 s (15 Oct 2026, one request). This is a connection check, not an accuracy benchmark on your speech.
+
+For a Farsi file, use `WHISPERTYPE_BACKEND=codex WHISPERTYPE_LANGUAGE=fa whispertype transcribe AUDIO.wav`.
+
+`whispertype status` and `whispertype stop` control one shared engine; a second engine is refused, so speech is never pasted twice. To start detached, supply a profile, such as `whispertype model codex --background`. The Elpis desktop app's WhisperType section uses the same CLI.
+
+Every recording is streamed to a private local WAV while you speak and is kept after transcription, whether transcription succeeds or fails. This protects long dictations from transcription crashes. `whispertype recordings` lists the newest files. The default directory is `~/.local/state/whispertype/recordings`; override it with `WHISPERTYPE_RECORDINGS_DIR`. Recordings are user-private (`0700` directory, `0600` files) and are never written to this public repository.
+
+Bluetooth headsets use the system’s dynamic input rather than a pinned device, so the headset microphone can activate only while recording. Because the A2DP/HFP profile switch can briefly make the headset output disappear, WhisperType temporarily suppresses WirePlumber’s pause-playback behavior while recording and for a short settle period afterward; this prevents media players from being left paused. The normal setting is then restored. Set `WHISPERTYPE_PAUSE_GUARD=0` to disable that workaround or `WHISPERTYPE_PAUSE_GUARD_SECONDS` to change the settle period.
 
 If your shell path excludes `~/.local/bin`, open a new terminal. You can also start `./run-whisper.sh` directly.
 
 Press **F8**, **F9**, or **Right Ctrl** to start or stop recording.
 
 Expected result: WhisperType copies the transcription. It pastes the transcription into the active application.
+
+On Wayland, automatic paste uses a local virtual keyboard so it does not open GNOME's screen-sharing indicator. Run `whispertype setup-paste` to grant your user access to `/dev/uinput` through an administrator prompt. This grant lasts until the device is recreated or the system reboots. Without it, transcription is copied and the app asks you to paste manually. Undo the grant with `pkexec setfacl -x u:$(id -u) /dev/uinput`.
 
 ## Ultra-Fast Engine: Parakeet 0.6B (`vc2`)
 
@@ -88,12 +106,7 @@ python parakeet-commander/portable_commander_parakeet.py
 
 ### Benchmark vs Whisper Medium (GPU)
 
-Measured on NVIDIA RTX GPU using sequential audio dictation fixtures:
-
-| Engine | Model | Parameters | Latency (30s audio) | Speedup | Accuracy (WER) |
-|---|---|---|---|---|---|
-| **Whisper.cpp** | `medium.en` | 769M | 4,821 ms | 1.0x (baseline) | High |
-| **Parakeet.cpp (`vc2`)** | `tdt-0.6b-v2-f16` | 600M | **712 ms** | **6.77x faster** | **Whisper Large v3 level** |
+Current local measurement on the bundled 7-second public speech fixture, repeated on an RTX 3070 Laptop GPU: Parakeet 1.72–1.88 seconds; Whisper Medium 3.15–3.20 seconds. Parakeet is faster; Whisper produced better punctuation and the correct name spelling on this fixture. This small fixture compares speed and visible output, not word-error rate.
 
 To run the live benchmark suite locally:
 ```bash
@@ -113,7 +126,7 @@ microphone
    ↓
 16 kHz audio capture
    ↓
-OpenRouter (default)  or  whisper.cpp / Parakeet on the local GPU
+Codex sign-in / OpenRouter  or  whisper.cpp / Parakeet on the local GPU
    ↓
 raw transcription
    ↓
@@ -127,10 +140,10 @@ active terminal/editor
 The current Linux implementation:
 
 - It records microphone audio with `sounddevice`.
-- By default it uploads the audio as FLAC to OpenRouter over a pre-warmed connection.
-- The local engines invoke the locally built `whisper-cli` or `parakeet.cpp`. They require an NVIDIA GPU and do not silently use the CPU as a fallback.
+- Cloud profiles upload audio as FLAC over a pre-warmed connection.
+- The local engines invoke the locally built `whisper-cli` or `parakeet.cpp`. Whisper requires an NVIDIA GPU. After a Parakeet CUDA memory-allocation failure, WhisperType retries bounded GPU attention. It never falls back to CPU silently: a desktop prompt offers the approved fallbacks, and automatic mode can offer local Whisper GPU or approved cloud transcription. Explicit local Parakeet offers only CPU or keeping the recording, so it cannot upload speech unexpectedly. `WHISPERTYPE_GPU_FALLBACK=whisper|cloud|cpu|none` preselects the fallback.
 - It can send the **transcribed text** to Gemini when you enable refinement.
-- It pastes with `Ctrl+V` or `Ctrl+Shift+V`. The focused application and `VC_PASTE_MODE` determine the paste keys. On GNOME Wayland it reads the hotkeys through evdev and pastes through Mutter.
+- It pastes with `Ctrl+V` or `Ctrl+Shift+V`. The focused application and `VC_PASTE_MODE` determine the paste keys. On Wayland it reads hotkeys through evdev and pastes through a reusable local virtual keyboard.
 
 ## Configuration
 
@@ -164,7 +177,9 @@ Without `GEMINI_API_KEY`, the Linux implementation falls back to the local Whisp
 ### Implemented
 
 - Linux microphone recording and hotkey control, on X11 and GNOME Wayland.
-- OpenRouter transcription (default) with `gpt-4o-mini-transcribe` or Parakeet TDT 0.6B v3.
+- Persistent private recording retention, including crash-readable partial WAV files.
+- OpenRouter transcription with an explicit model, including the Parakeet TDT 0.6B v3 profile.
+- English and Farsi transcription with saved Codex/ChatGPT sign-in, using Cloudroom's endpoint.
 - CUDA-backed local `whisper.cpp` transcription using `ggml-medium.en.bin`, and local Parakeet.
 - The `whispertype` command: a menu, `status`, `stop`, `start --background`, and one shared engine at a time.
 - Clipboard insertion into the active application.
@@ -181,7 +196,7 @@ Without `GEMINI_API_KEY`, the Linux implementation falls back to the local Whisp
 
 - A prebuilt binary/package. The source installer is reproducible, but still compiles `whisper.cpp` locally and downloads the model.
 - Broader platform acceptance testing.
-- Multi-language support.
+- Broader language support beyond the English and Farsi Codex profiles.
 - Additional refinement-provider options only when there is a maintained implementation path.
 
 ### Not claimed as supported today
@@ -189,7 +204,7 @@ Without `GEMINI_API_KEY`, the Linux implementation falls back to the local Whisp
 - A small standalone binary/package.
 - Verified macOS support.
 - Verified Windows end-to-end support.
-- CPU fallback in the primary Linux GPU script.
+- Silent or automatic CPU fallback in the primary Linux GPU scripts.
 
 There are Windows-specific files in the repository, but this README does not present them as a verified release path without current acceptance evidence.
 
@@ -197,7 +212,7 @@ There are Windows-specific files in the repository, but this README does not pre
 
 These are implementation choices, not novelty claims:
 
-- **Cloud or local transcription:** OpenRouter by default for speed; `whisper.cpp` or Parakeet on the local GPU when the audio must not leave the machine.
+- **Cloud or local transcription:** choose Codex sign-in or OpenRouter, or use `whisper.cpp`/Parakeet on the local GPU.
 - **Optional refinement:** WhisperType sends only the transcription text to Gemini when you enable refinement.
 - **Cursor-first workflow:** the design aims to place output where the developer is already typing. It aims to avoid a separate transcription UI.
 - **Fail-closed GPU path:** the local GPU engines explicitly check for NVIDIA availability rather than silently changing execution mode.

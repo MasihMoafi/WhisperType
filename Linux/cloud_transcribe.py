@@ -9,21 +9,44 @@ import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import requests
 
 OPENROUTER_API = "https://openrouter.ai/api/v1"
-MODEL = os.environ.get("WHISPERTYPE_CLOUD_MODEL", "openai/gpt-4o-mini-transcribe")
+MODEL = os.environ.get("WHISPERTYPE_CLOUD_MODEL", "")
 LANGUAGE = "en"
 SESSION = requests.Session()
 
 
+def openrouter_key():
+    """Return the approved company key, or rag's shared OpenRouter key.
+
+    OPENROUTER_API_KEY is deliberately not a fallback: it is Masih's personal
+    key in some shells, while WhisperType is approved for rag's key only.
+    """
+    company = os.environ.get("OPENROUTER_API_KEY_COMPANY", "").strip()
+    if company:
+        return company
+    try:
+        config = json.loads((Path.home() / ".config" / "rag" / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    key = config.get("embed_api_key") if isinstance(config, dict) else None
+    return key.strip() if isinstance(key, str) else ""
+
+
 def headers():
-    return {"Authorization": f"Bearer {os.environ['OPENROUTER_API_KEY_COMPANY']}"}
+    key = openrouter_key()
+    if not key:
+        raise RuntimeError("OpenRouter is unavailable: configure rag's embed_api_key or OPENROUTER_API_KEY_COMPANY.")
+    # Reused proxy tunnels intermittently stalled and failed with TLS errors.
+    return {"Authorization": f"Bearer {key}",
+            "Connection": "close"}
 
 
 def warm():
-    """Open the TLS connection while the user speaks, so stop-to-text skips the handshake."""
+    """Preflight the proxy and service without retaining a tunnel for transcription."""
     try:
         SESSION.get(f"{OPENROUTER_API}/key", headers=headers(), timeout=10)
     except Exception:
@@ -31,8 +54,9 @@ def warm():
 
 
 def encode_audio(path):
-    """FLAC is ~40% smaller than WAV, so it uploads faster; fall back to the original file without ffmpeg."""
-    flac_path = path + ".flac"  # a seekable file gets a complete FLAC header; a pipe does not
+    """FLAC is smaller than WAV, so it uploads faster; use the original file without ffmpeg."""
+    fd, flac_path = tempfile.mkstemp(prefix="whispertype-", suffix=".flac")
+    os.close(fd)
     try:
         subprocess.run(
             ["ffmpeg", "-v", "error", "-y", "-i", path, "-ac", "1", "-ar", "16000",
@@ -51,11 +75,14 @@ def encode_audio(path):
 
 def transcribe(path, model=None):
     """Return the transcription text; raise on any request failure."""
+    chosen_model = model or MODEL
+    if not chosen_model:
+        raise RuntimeError("Select a model with whispertype models, or set WHISPERTYPE_CLOUD_MODEL for OpenRouter. Whisper Medium is local only in this setup.")
     audio, audio_format = encode_audio(path)
     response = SESSION.post(
         f"{OPENROUTER_API}/audio/transcriptions",
         headers=headers(),
-        json={"model": model or MODEL, "language": LANGUAGE,
+        json={"model": chosen_model, "language": LANGUAGE,
               "input_audio": {"data": base64.b64encode(audio).decode(), "format": audio_format}},
         timeout=60,
     )
@@ -63,10 +90,13 @@ def transcribe(path, model=None):
     return response.json().get("text", "").strip()
 
 
-def main(source):
+def main(source, transcriber=None):
     """Transcribe a file, or with "-" read audio from stdin after warming the connection."""
+    transcribe_audio = transcriber.transcribe if transcriber else transcribe
+    warm_connection = transcriber.warm if transcriber else warm
+    model = transcriber.MODEL if transcriber else MODEL
     if source == "-":
-        warm()  # runs while the caller is still recording
+        warm_connection()  # runs while the caller is still recording
         path = os.path.join(tempfile.mkdtemp(prefix="whispertype-"), "clip")
         with open(path, "wb") as f:
             f.write(sys.stdin.buffer.read())
@@ -74,14 +104,14 @@ def main(source):
         path = source
     started = time.time()  # speech end: the audio is complete
     try:
-        text = transcribe(path)
+        text = transcribe_audio(path)
     except Exception as error:
-        print(json.dumps({"error": str(error), "model": MODEL}))
+        print(json.dumps({"error": str(error), "model": model}))
         return 1
     finally:
         if source == "-":
             shutil.rmtree(os.path.dirname(path), ignore_errors=True)
-    print(json.dumps({"text": text, "seconds": round(time.time() - started, 3), "model": MODEL}))
+    print(json.dumps({"text": text, "seconds": round(time.time() - started, 3), "model": model}))
     return 0
 
 

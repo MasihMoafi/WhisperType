@@ -22,11 +22,11 @@ def load_server(**env):
 @unittest.skipUnless(importlib.util.find_spec("mcp"), "needs the mcp package")
 class McpServerTests(unittest.TestCase):
     def test_transcription_defaults_to_openrouter(self):
-        server = load_server()
+        server = load_server(WHISPERTYPE_CLOUD_MODEL="nvidia/parakeet-tdt-0.6b-v3")
         with patch.object(server.cloud, "transcribe", return_value="hello") as cloud, \
                 patch("os.path.isfile", return_value=True):
             result = json.loads(server.transcribe_audio(audio_path="clip.wav"))
-        cloud.assert_called_once_with("clip.wav", model="openai/gpt-4o-mini-transcribe")
+        cloud.assert_called_once_with("clip.wav", model="nvidia/parakeet-tdt-0.6b-v3")
         self.assertEqual((result["success"], result["text"], result["backend"]), (True, "hello", "openrouter"))
 
     def test_status_reports_backend_without_exposing_the_key(self):
@@ -52,6 +52,23 @@ class McpServerTests(unittest.TestCase):
         server = load_server()
         result = json.loads(server.start_dictation(engine="rm -rf"))
         self.assertFalse(result["success"])
+
+    def test_codex_transcription_uses_sign_in_provider_without_openrouter(self):
+        server = load_server()
+        with patch.object(server.codex, "transcribe", return_value="English dictation.") as codex, \
+                patch.object(server.cloud, "transcribe") as cloud, \
+                patch("os.path.isfile", return_value=True):
+            result = json.loads(server.transcribe_audio(audio_path="clip.wav", backend="codex"))
+        codex.assert_called_once_with("clip.wav")
+        cloud.assert_not_called()
+        self.assertEqual((result["text"], result["backend"], result["model"]),
+                         ("English dictation.", "codex", "gpt-transcribe"))
+
+    def test_codex_dictation_uses_same_cli(self):
+        server = load_server()
+        with patch.object(server, "whispertype", return_value='{"running": true}') as cli:
+            server.start_dictation(engine="codex")
+        cli.assert_called_once_with("codex", "--background", env=None)
 
 
 if __name__ == "__main__":

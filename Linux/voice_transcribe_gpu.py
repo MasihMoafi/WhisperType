@@ -3,16 +3,24 @@
 
 import os
 import subprocess
-import tempfile
-import uuid
 import threading
 import sounddevice as sd
-from scipy.io.wavfile import write as write_wav
-import numpy as np
 import pyperclip
 from pynput import keyboard
-from desktop_input import listen_for_hotkeys, send_wayland_paste, write_engine_state
-import cloud_transcribe as cloud
+from desktop_input import (
+    StreamingWavWriter,
+    listen_for_hotkeys,
+    new_recording_path,
+    open_audio_input,
+    recordings_directory,
+    send_wayland_paste,
+    write_engine_state,
+)
+BACKEND = os.environ.get("WHISPERTYPE_BACKEND", "openrouter").strip().lower()
+if BACKEND == "codex":
+    import codex_transcribe as cloud
+else:
+    import cloud_transcribe as cloud
 import sys
 import time
 
@@ -41,7 +49,6 @@ for lib_dir in ["bin", "src", "ggml/src", "ggml/src/ggml-cuda"]:
     if os.path.exists(path):
         os.environ['LD_LIBRARY_PATH'] = path + ":" + os.environ.get('LD_LIBRARY_PATH', '')
 
-BACKEND = os.environ.get("WHISPERTYPE_BACKEND", "openrouter").strip().lower()
 LANGUAGE = cloud.LANGUAGE
 
 HOTKEYS = [keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.ctrl_r]
@@ -77,8 +84,8 @@ def send_paste(controller: keyboard.Controller = None):
         except Exception:
             pass
 
-    if send_wayland_paste(use_shift):
-        return
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return send_wayland_paste(use_shift)
 
     # 1. Try kernel-level uinput injection via evdev (works on Wayland and X11)
     try:
@@ -151,27 +158,37 @@ def transcribe_cloud(wav_path):
     try:
         return cloud.transcribe(wav_path)
     except Exception as error:
-        print(f"Error: OpenRouter request failed: {error}")
+        print(f"Error: {BACKEND} transcription failed: {error}")
         return ""
 
 
 class Recorder:
     def __init__(self):
         self.recording = False
-        self.audio_data = []
         self.lock = threading.Lock()
+        self.writer = None
+        self.wav_path = None
+        self.record_thread = None
 
     def start(self):
         with self.lock:
             if self.recording:
                 return
+            wav_path = new_recording_path()
+            try:
+                writer = StreamingWavWriter(wav_path, SAMPLERATE)
+            except OSError as error:
+                print(f"Could not create the recording file: {error}")
+                return
             print(">>> Recording... Press F8/F9/Right Ctrl to stop.")
             self.recording = True
-            self.audio_data = []
-            if BACKEND == "openrouter":
+            self.writer = writer
+            self.wav_path = wav_path
+            if BACKEND in {"openrouter", "codex"}:
                 threading.Thread(target=cloud.warm, daemon=True).start()
-            self.record_thread = threading.Thread(target=self._record, daemon=True)
-            self.record_thread.start()
+            record_thread = threading.Thread(target=self._record, args=(writer,), daemon=True)
+            self.record_thread = record_thread
+            record_thread.start()
 
     def stop(self):
         with self.lock:
@@ -179,47 +196,64 @@ class Recorder:
                 return
             print(">>> Processing...")
             self.recording = False
-        
+            writer = self.writer
+            wav_path = self.wav_path
+            record_thread = self.record_thread
+
         def run_transcription():
-            if hasattr(self, 'record_thread'):
-                self.record_thread.join(timeout=1.0)
-            self._transcribe()
-            
+            record_thread.join()
+            if writer is not None:
+                try:
+                    writer.close()
+                except OSError as error:
+                    print(f"Could not finish the recording file cleanly: {error}")
+                with self.lock:
+                    if self.writer is writer:
+                        self.writer = None
+                        self.wav_path = None
+            if writer is None or writer.frames == 0:
+                print("No audio.")
+                if wav_path:
+                    try:
+                        os.remove(wav_path)
+                    except OSError:
+                        pass
+                return
+            self._transcribe(wav_path)
+
         threading.Thread(target=run_transcription, daemon=True).start()
 
-    def _record(self):
+    def _record(self, writer):
         chunk_size = 1600  # 100ms chunks at 16000Hz to reduce latency on stop
-        with sd.InputStream(samplerate=SAMPLERATE, channels=1, dtype='int16', device=None) as stream:
-            while self.recording:
-                chunk, _ = stream.read(chunk_size)
-                with self.lock:
-                    if self.recording:
-                        self.audio_data.append(chunk)
+        try:
+            with open_audio_input(samplerate=SAMPLERATE, channels=1, dtype='int16') as stream:
+                while True:
+                    with self.lock:
+                        if not self.recording:
+                            break
+                    chunk, _ = stream.read(chunk_size)
+                    writer.write(chunk)
+        except Exception as error:
+            print(f"Recording input failed: {error}")
+            print("Press the hotkey again to transcribe the audio already saved.")
 
-    def _transcribe(self):
-        with self.lock:
-            if not self.audio_data:
-                print("No audio.")
-                return
-            audio = np.concatenate(self.audio_data)
-
-        wav_path = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.wav")
-        write_wav(wav_path, SAMPLERATE, audio)
-
+    def _transcribe(self, wav_path):
         started = time.time()
         try:
-            text = transcribe_cloud(wav_path) if BACKEND == "openrouter" else transcribe_local(wav_path)
-        finally:
-            os.remove(wav_path)
+            text = transcribe_cloud(wav_path) if BACKEND in {"openrouter", "codex"} else transcribe_local(wav_path)
+        except Exception as error:
+            print(f"Error: {BACKEND} transcription failed: {error}")
+            text = ""
         if not text:
+            print(f"Transcription failed; audio kept locally at: {wav_path}")
             return
         print(f"[{BACKEND} {time.time() - started:.2f}s]")
         print(f"Transcribed: {text}")
         pyperclip.copy(text)
-        
+
         ctrl = keyboard.Controller()
-        send_paste(ctrl)
-        print("Pasted.")
+        if send_paste(ctrl) is not False:
+            print("Pasted.")
 
 
 recorder = Recorder()
@@ -256,19 +290,31 @@ def on_press(key):
 
 
 def main():
-    if BACKEND == "openrouter":
-        if not os.environ.get("OPENROUTER_API_KEY_COMPANY"):
-            print("ERROR: OPENROUTER_API_KEY_COMPANY is not set. Use 'whispertype local' for the GPU engine.")
+    if BACKEND == "codex":
+        try:
+            cloud.headers()
+        except RuntimeError as error:
+            print(f"ERROR: {error}")
+            sys.exit(1)
+    elif BACKEND == "openrouter":
+        if not cloud.MODEL:
+            print("ERROR: Select a model with whispertype models, or set WHISPERTYPE_CLOUD_MODEL for OpenRouter.")
+            sys.exit(1)
+        if not cloud.openrouter_key():
+            print("ERROR: OpenRouter is unavailable: configure rag's embed_api_key or OPENROUTER_API_KEY_COMPANY. Use 'whispertype local' for the GPU engine.")
             sys.exit(1)
     elif not verify_gpu():
         print("ERROR: GPU not available. Ensure NVIDIA drivers and CUDA are installed.")
         sys.exit(1)
 
-    model = cloud.MODEL if BACKEND == "openrouter" else "whisper medium.en"
+    model = cloud.MODEL if BACKEND in {"openrouter", "codex"} else "whisper medium.en"
+    if BACKEND == "codex" and LANGUAGE == "fa":
+        model += " · Farsi"
     write_engine_state(BACKEND, model)
     print(f"Voice Transcribe ({model}) - Ready")
     print("  F8/F9/Right Ctrl: Start/Stop recording")
     print("  Transcribed text auto-pastes at cursor")
+    print(f"  Recordings stay private in: {recordings_directory()}")
     print("  Ctrl+C to exit")
 
     listen_for_hotkeys(on_press)

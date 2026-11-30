@@ -1,14 +1,17 @@
 import os
 import subprocess
-import tempfile
-import uuid
 import threading
 import sounddevice as sd
-from scipy.io.wavfile import write as write_wav
-import numpy as np
 import pyperclip
 from pynput import keyboard
-from desktop_input import listen_for_hotkeys, send_wayland_paste
+from desktop_input import (
+    StreamingWavWriter,
+    listen_for_hotkeys,
+    new_recording_path,
+    open_audio_input,
+    recordings_directory,
+    send_wayland_paste,
+)
 import sys
 from dotenv import load_dotenv
 
@@ -94,8 +97,8 @@ def send_paste(controller: keyboard.Controller = None):
     else:
         chosen = mode
 
-    if send_wayland_paste(chosen == "ctrl_shift_v"):
-        return
+    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return send_wayland_paste(chosen == "ctrl_shift_v")
 
     # 1. Try kernel-level uinput injection via evdev (works on Wayland and X11)
     try:
@@ -243,21 +246,31 @@ Output:"""
 class Recorder:
     def __init__(self):
         self.recording = False
-        self.audio_data = []
         self.lock = threading.Lock()
         self.raw_mode = False
+        self.writer = None
+        self.wav_path = None
+        self.record_thread = None
 
     def start(self, raw_mode=False):
         with self.lock:
             if self.recording:
                 return
+            wav_path = new_recording_path()
+            try:
+                writer = StreamingWavWriter(wav_path, SAMPLERATE)
+            except OSError as error:
+                print(f"Could not create the recording file: {error}")
+                return
             self.raw_mode = raw_mode
             mode_label = "RAW" if raw_mode else "REFINED"
             print(f">>> Recording started ({mode_label} mode). Press Right Ctrl/F8/F9 to stop.")
             self.recording = True
-            self.audio_data = []
-            self.record_thread = threading.Thread(target=self._record_loop, daemon=True)
-            self.record_thread.start()
+            self.writer = writer
+            self.wav_path = wav_path
+            record_thread = threading.Thread(target=self._record_loop, args=(writer,), daemon=True)
+            self.record_thread = record_thread
+            record_thread.start()
 
     def stop_and_process(self):
         with self.lock:
@@ -265,35 +278,51 @@ class Recorder:
                 return
             print(">>> Recording stopped. Processing...")
             self.recording = False
-        
+            writer = self.writer
+            wav_path = self.wav_path
+            record_thread = self.record_thread
+
         def run_processing():
-            if hasattr(self, 'record_thread'):
-                self.record_thread.join(timeout=1.0)
-            self._process_audio_data()
-            
+            record_thread.join()
+            if writer is not None:
+                try:
+                    writer.close()
+                except OSError as error:
+                    print(f"Could not finish the recording file cleanly: {error}")
+                with self.lock:
+                    if self.writer is writer:
+                        self.writer = None
+                        self.wav_path = None
+            if writer is None or writer.frames == 0:
+                print("No audio recorded.")
+                if wav_path:
+                    try:
+                        os.remove(wav_path)
+                    except OSError:
+                        pass
+                return
+            self._process_audio_data(wav_path)
+
         threading.Thread(target=run_processing, daemon=True).start()
 
-    def _record_loop(self):
+    def _record_loop(self, writer):
         chunk_size = 1600  # 100ms chunks to reduce stop latency
-        with sd.InputStream(samplerate=SAMPLERATE, channels=1, dtype='int16') as stream:
-            while self.recording:
-                audio_chunk, overflowed = stream.read(chunk_size)
-                if overflowed:
-                    print("Warning: Audio buffer overflowed")
-                with self.lock:
-                    if self.recording:
-                        self.audio_data.append(audio_chunk)
+        try:
+            with open_audio_input(samplerate=SAMPLERATE, channels=1, dtype='int16') as stream:
+                while True:
+                    with self.lock:
+                        if not self.recording:
+                            break
+                    audio_chunk, overflowed = stream.read(chunk_size)
+                    if overflowed:
+                        print("Warning: Audio buffer overflowed")
+                    writer.write(audio_chunk)
+        except Exception as error:
+            print(f"Recording input failed: {error}")
+            print("Press the hotkey again to transcribe the audio already saved.")
 
-    def _process_audio_data(self):
-        with self.lock:
-            if not self.audio_data:
-                print("No audio recorded.")
-                return
-            recording = np.concatenate(self.audio_data, axis=0)
-
+    def _process_audio_data(self, tmp_audio_path):
         print("Transcribing with GPU...")
-        tmp_audio_path = os.path.join(tempfile.gettempdir(), f"{uuid.uuid4()}.wav")
-        write_wav(tmp_audio_path, SAMPLERATE, recording)
 
         # Build command with GPU enforcement
         command = [WHISPER_EXECUTABLE, "-m", WHISPER_MODEL_PATH, "-f", tmp_audio_path, "-nt"]
@@ -317,17 +346,16 @@ class Recorder:
                 'gpu not available' in stderr_lower,  # Explicit GPU unavailable message
             ]
             if any(gpu_error_indicators):
-                os.remove(tmp_audio_path)
                 print("ERROR: GPU not available or Whisper fell back to CPU!")
                 print("WhisperType requires GPU. Please check CUDA installation.")
+                print(f"Transcription failed; audio kept locally at: {tmp_audio_path}")
                 return
 
-        os.remove(tmp_audio_path)
-
         original_transcribed_text = result.stdout.strip()
-        
+
         if not original_transcribed_text and result.stderr:
             print(f"Error: {result.stderr}")
+            print(f"Transcription failed; audio kept locally at: {tmp_audio_path}")
             return
 
         if original_transcribed_text:
@@ -393,11 +421,12 @@ class Recorder:
 
                 pyperclip.copy(final_text)
                 print("Text copied to clipboard. Pasting...")
-                send_paste(controller)
-                print("Paste command sent.")
+                if send_paste(controller) is not False:
+                    print("Paste command sent.")
         elif result.returncode != 0:
             print("Whisper.cpp failed:")
             print(result.stderr)
+            print(f"Transcription failed; audio kept locally at: {tmp_audio_path}")
 
 recorder = Recorder()
 _last_toggle_time = 0
@@ -456,6 +485,7 @@ def main():
     else:
         print("LLM post-processing disabled")
     print("The transcribed text will be pasted at your cursor's location.")
+    print(f"Recordings stay private in: {recordings_directory()}")
     print("Close this window or press Ctrl+C to exit.")
 
     listen_for_hotkeys(on_press)

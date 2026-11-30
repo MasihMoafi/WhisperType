@@ -38,10 +38,11 @@ WHISPER_CPP_DIR = os.path.join(BASE_DIR, "whisper.cpp")
 WHISPER_MODELS_DIR = os.path.join(WHISPER_CPP_DIR, "models")
 WHISPERTYPE_CLI = os.path.join(BASE_DIR, "whispertype")
 BACKEND = os.environ.get("WHISPERTYPE_BACKEND", "openrouter").strip().lower()
-ENGINES = ("cloud", "local", "parakeet")
+ENGINES = ("cloud", "codex", "local", "parakeet")
 
 sys.path.insert(0, os.path.join(BASE_DIR, "Linux"))
 import cloud_transcribe as cloud  # noqa: E402  (shared with the dictation engine)
+import codex_transcribe as codex  # noqa: E402
 
 
 def whispertype(*args: str, env: Optional[Dict[str, str]] = None) -> str:
@@ -230,7 +231,7 @@ def voice_status() -> str:
         "gpu": gpu,
         "backend": {
             "default": BACKEND,
-            "model": cloud.MODEL,
+            "model": codex.MODEL if BACKEND == "codex" else cloud.MODEL,
             "company_key_configured": bool(os.environ.get("OPENROUTER_API_KEY_COMPANY")),
         },
         "dictation": json.loads(whispertype("status", "--json")),
@@ -253,7 +254,7 @@ def transcribe_audio(
     backend: str = "",
     cloud_model: str = "",
 ) -> str:
-    """Transcribes an audio file or base64-encoded audio with OpenRouter (default) or local Whisper.cpp.
+    """Transcribes audio with OpenRouter (default), Codex sign-in, or local Whisper.cpp.
 
     Args:
         audio_path: Path to local audio file (.wav, .mp3, etc.)
@@ -262,7 +263,7 @@ def transcribe_audio(
         refine_prompt: Whether to run Gemini LLM refinement on the transcribed text
         model_path: Optional path to specific ggml model file
         threads: Number of CPU threads to use (default: 4)
-        backend: "openrouter" or "local"; empty uses WHISPERTYPE_BACKEND (default openrouter)
+        backend: "openrouter", "codex", or "local"; empty uses WHISPERTYPE_BACKEND
         cloud_model: OpenRouter model ID; empty uses WHISPERTYPE_CLOUD_MODEL
 
     Returns:
@@ -275,6 +276,8 @@ def transcribe_audio(
         }, indent=2)
 
     chosen_backend = (backend or BACKEND).strip().lower()
+    if chosen_backend not in {"openrouter", "codex", "local"}:
+        return json.dumps({"success": False, "error": "backend must be openrouter, codex, or local"})
     executable = get_whisper_executable()
     if chosen_backend == "local" and not executable:
         return json.dumps({
@@ -315,11 +318,11 @@ def transcribe_audio(
             }, indent=2)
 
         if chosen_backend != "local":
-            model = cloud_model or cloud.MODEL
-            raw_text = cloud.transcribe(target_audio, model=model)
+            model = codex.MODEL if chosen_backend == "codex" else cloud_model or cloud.MODEL
+            raw_text = codex.transcribe(target_audio) if chosen_backend == "codex" else cloud.transcribe(target_audio, model=model)
             final_text = refine_transcription_llm(raw_text, os.environ.get("VC_LLM_FORMAT", "xml")) if refine_prompt and raw_text else raw_text
             return json.dumps({"success": True, "text": final_text, "raw_transcription": raw_text, "language": language,
-                               "model": model, "backend": "openrouter", "refined": refine_prompt}, indent=2)
+                               "model": model, "backend": chosen_backend, "refined": refine_prompt}, indent=2)
 
         cmd = [
             executable,
@@ -382,7 +385,7 @@ def start_dictation(engine: str = "cloud", model: str = "") -> str:
     """Starts hotkey dictation in the background. Only one engine runs at a time.
 
     Args:
-        engine: "cloud" (OpenRouter), "local" (GPU Whisper) or "parakeet" (GPU Parakeet)
+        engine: "cloud" (OpenRouter), "codex" (ChatGPT sign-in), "local" or "parakeet" (GPU)
         model: OpenRouter model ID for the cloud engine, e.g. nvidia/parakeet-tdt-0.6b-v3
     """
     if engine not in ENGINES:
