@@ -19,11 +19,14 @@
 
 > *Speak instead of typing.*
 
-WhisperType records speech, transcribes it through an approved online provider, and pastes the result at the active cursor. The CLI alias is **`vc`**.
+WhisperType lets you dictate into a Linux editor or terminal. The current launcher
+sends your recording to Codex or OpenRouter for transcription. It keeps a copy
+of the audio on your computer. [Check where recordings go](#recordings-and-privacy)
+before you start.
 
-The Linux launcher offers online transcription through Codex and OpenRouter.
-
-It runs on Linux. Optional Gemini refinement can remove dictation noise and restructure the transcription before WhisperType pastes it.
+The short command is `vc`. The keyboard shortcut pastes the provider’s
+transcript into the active app. The separate [MCP tool](#configuration) can
+send the transcript to Gemini for editing.
 
 The installer creates an isolated Python environment from [`requirements.lock`](requirements.lock), installs the `whispertype`/`vc` commands, adds an Applications-menu launcher, and checks that at least one online transcription backend is available. There is no prebuilt bundle today.
 
@@ -64,6 +67,8 @@ vc
 ```
 
 ## Use
+
+To check the provider before speaking, run `vc status` in another terminal. If you want a specific provider, select it explicitly in `whispertype models`.
 
 Run `whispertype start` or choose **A** in the menu for automatic selection. Auto tries Codex first, then OpenRouter Parakeet, skipping anything unavailable. Override that order with `WHISPERTYPE_AUTO_BACKENDS` (comma-separated `codex` and `openrouter-parakeet`).
 
@@ -113,7 +118,7 @@ Every recording is streamed to a private local WAV while you speak and is kept a
 
 The default directory is `~/.local/state/whispertype/recordings`; override it with `WHISPERTYPE_RECORDINGS_DIR`. Recordings are user-private (`0700` directory, `0600` files) and are never written to this public repository.
 
-Online transcription necessarily sends the audio to the selected provider. Optional Gemini refinement sends only the transcribed text to Gemini.
+The selected provider receives your audio. The keyboard shortcut copies the returned text to your clipboard and tries to paste it. If you enable refinement in the [MCP tool](#configuration), Gemini also receives the transcript.
 
 Bluetooth headsets use the system’s dynamic input rather than a pinned device, so the headset microphone can activate only while recording. Because the A2DP/HFP profile switch can briefly make the headset output disappear, WhisperType temporarily suppresses WirePlumber’s pause-playback behavior while recording and for a short settle period afterward. Set `WHISPERTYPE_PAUSE_GUARD=0` to disable that workaround or `WHISPERTYPE_PAUSE_GUARD_SECONDS` to change the settle period.
 
@@ -129,6 +134,8 @@ OpenRouter profiles use `OPENROUTER_API_KEY_COMPANY`, falling back to rag's appr
 
 ## How it works
 
+The Linux launcher follows this path when you use a recording shortcut.
+
 ```text
 microphone
    ↓
@@ -136,9 +143,7 @@ microphone
    ↓
 Codex/ChatGPT or OpenRouter online transcription
    ↓
-raw transcription
-   ↓
-optional Gemini refinement
+transcript
    ↓
 clipboard
    ↓
@@ -150,35 +155,19 @@ The current Linux implementation:
 - Records microphone audio with `sounddevice`.
 - Streams recordings to private persistent WAV files.
 - Uploads audio as FLAC when `ffmpeg` is available, otherwise uploads the original audio.
-- Can send the transcribed text to Gemini when refinement is enabled.
 - Pastes with `Ctrl+V` or `Ctrl+Shift+V`. The focused application and `VC_PASTE_MODE` determine the paste keys. On Wayland it reads hotkeys through evdev and pastes through a reusable local virtual keyboard.
 
 ## Configuration
 
-Copy the example environment file:
+**Keyboard dictation.** `VC_PASTE_MODE` defaults to `auto`. Use `ctrl_v` or
+`ctrl_shift_v` to choose a paste shortcut explicitly.
 
-```bash
-cp .env.example .env
-```
-
-For optional Gemini refinement:
-
-```bash
-GEMINI_API_KEY=your-api-key-here
-VC_ENABLE_LLM=true
-VC_LLM_FORMAT=xml
-```
-
-Supported output-format values in the current Linux script:
-
-| Variable | Values | Purpose |
-| --- | --- | --- |
-| `VC_ENABLE_LLM` | `true` / `false` | Enable or disable Gemini post-processing |
-| `VC_LLM_FORMAT` | `plain` / `xml` / `json` | Shape of refined text |
-| `GEMINI_API_KEY` | API key | Required only when refinement is enabled |
-| `VC_PASTE_MODE` | `auto` / `ctrl_v` / `ctrl_shift_v` | Paste-key behavior |
-
-Without `GEMINI_API_KEY`, refinement is disabled and the raw transcription is used.
+**Optional text refinement.** The [MCP server](voice_mcp_server.py) exposes
+`transcribe_audio`. Its `refine_prompt` option defaults to `false`. To edit
+the transcript with Gemini, set `GEMINI_API_KEY` in the server environment and
+pass `refine_prompt=true` in the tool call. Choose `plain`, `xml` or `json`
+with `VC_LLM_FORMAT`. The default is `xml`. Without a Gemini key, the tool
+returns the original transcript.
 
 ## Current state
 
@@ -191,12 +180,12 @@ Without `GEMINI_API_KEY`, refinement is disabled and the raw transcription is us
 - The `whispertype` command: a menu, `status`, `stop`, `start --background`, and one shared engine at a time.
 - Clipboard insertion into the active application.
 - Terminal-aware paste-key selection on X11.
-- Optional Gemini text refinement with plain/XML/JSON output modes.
+- Optional Gemini text refinement in the MCP tool.
 - Online setup diagnostics in [`Linux/test_setup.sh`](Linux/test_setup.sh).
 
 ### Implemented but not continuously verified
 
-- The repository has local diagnostic/test scripts, but no CI currently proves end-to-end microphone → transcription → refinement → paste behavior on a clean machine.
+- The repository has local diagnostic/test scripts, but no CI currently proves end-to-end microphone → transcription → paste behavior on a clean machine.
 - Desktop/window behavior depends on the local Linux environment. The terminal-detection helper is specifically X11-aware.
 
 ### Planned / unresolved
@@ -231,7 +220,7 @@ What it does **not** prove: microphone quality, transcription accuracy, Gemini a
 
 `Linux/test_llm_integration.py` targets an older Ollama/Qwen refinement path and should not be treated as verification of the current Gemini path.
 
-## Example
+## Example of MCP text refinement
 
 ```text
 Input:  "um so like I want to [NOISE] create a function that uh calculates fibonacci"
